@@ -3,7 +3,7 @@ import {resolve,dirname} from 'node:path'
 import {mkdirSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {timingSafeEqual} from 'node:crypto'
-import {openDatabase,localToken,hash,allDevices,config,simulation} from './database.mjs'
+import {openDatabase,localToken,hash,allDevices} from './database.mjs'
 import {realPower} from '../shared/calculations.ts'
 import {createService} from './service.mjs'
 import {ApiError,fail} from './validation.mjs'
@@ -21,7 +21,7 @@ export function createApp({databasePath,ownerToken,clock,assistantProviders}={})
    if(path==='/api/health'&&method==='GET')return send(200,{ok:true,service:'apeiron-base',schema_version:1})
    const credential=(req.headers.authorization||'').replace(/^Bearer /,'')
    const owner=timingSafeEqual(Buffer.from(hash(credential)),Buffer.from(hash(ownerToken)))
-   const gateway=db.prepare('SELECT id,mode FROM gateways WHERE token_hash=?').get(hash(credential))
+   const gateway=db.prepare('SELECT id,mode FROM gateways WHERE token_hash=? AND mode=?').get(hash(credential),'hardware')
    const ingestion=path==='/api/v1/readings'&&method==='POST'
    const gatewayConfig=path==='/api/v1/gateway/config'&&method==='GET'
    const alertIngestion=path==='/api/v1/alerts'&&method==='POST'
@@ -35,7 +35,7 @@ export function createApp({databasePath,ownerToken,clock,assistantProviders}={})
     const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;const limit=regTurn?.[2]==='turns'?WAVEFORM_MAX_BYTES:65536;if(size>limit)fail(`Request body exceeds ${limit>>10} KiB`,413);chunks.push(chunk)}
     try{const raw=Buffer.concat(chunks).toString();body=raw.trim()?JSON.parse(raw):{}}catch{fail('Invalid JSON')}
    }
-   if(gatewayConfig)return send(200,{devices:allDevices(db).filter(d=>d.gateway_id===gateway.id),simulation:gateway.mode==='simulator'?simulation(db):null,settings:gateway.mode==='simulator'?config(db):null})
+   if(gatewayConfig)return send(200,{devices:allDevices(db).filter(d=>d.gateway_id===gateway.id)})
    if(path==='/api/v1/gateway/registration'&&method==='GET')return send(200,registrations.forGateway(gateway))
    if(regTurn&&method==='POST')return send(200,regTurn[2]==='turns'?registrations.addTurn(regTurn[1],body,gateway):regTurn[2]==='live'?registrations.addLive(regTurn[1],body,gateway):registrations.setStatus(regTurn[1],body,gateway))
    if(gatewayRoute&&!ingestion&&!alertIngestion&&!healthIngestion)fail('Route not found',404)
@@ -49,7 +49,6 @@ export function createApp({databasePath,ownerToken,clock,assistantProviders}={})
    if(path==='/api/v1/settings'&&method==='PUT')return send(200,service.updateSettings(body))
    if(path==='/api/v1/plans/preview'&&method==='POST')return send(200,service.previewPlan(body))
    if(path==='/api/v1/insights/context'&&method==='GET')return send(200,service.context())
-   if(path==='/api/v1/simulation'&&method==='PATCH')return send(200,service.setSimulation(body))
    if(path==='/api/v1/assistant'&&method==='POST')return send(202,assistant.start(body))
    if(path==='/api/v1/assistant/confirm'&&method==='POST')return send(200,assistant.confirm(body))
    if(path==='/api/v1/assistant/current'&&method==='GET')return send(200,assistant.current())

@@ -213,8 +213,7 @@ There is no `notify_user`: the reply text does that job, and fewer tools suit a 
 At most 3 tool rounds for local, 5 for cloud. A local call is capped at 2,048 new tokens (the model card's limit) and 5 minutes; past that the panel says so.
 
 **Switching off.** The reply carries `confirm: {token, device}`. The panel shows "Switch off kettle?" with a button,
-which sends only the token. For simulator devices the server uses the existing simulation switch. For gateway
-devices it answers "No switch fitted for kettle yet", because the clamp only listens. Physical `/commands` stays 501.
+which sends only the token. The server answers "No switch fitted for kettle yet", because the clamp only listens. Physical `/commands` stays 501.
 
 **Adapters.** One per provider, both giving the same `{text, tool_calls}`:
 - local: OpenAI-style chat with tools; reads LFM3's raw XML tool calls too, if a server returns them as text.
@@ -241,8 +240,7 @@ A teach screen in the app is the next step after this.
 
 ## 7 Running it
 
-`npm run dev` stays the simulator demo on `.data/apeiron.sqlite`, unchanged.
-`npm run dev:nilm` (new `scripts/dev-nilm.mjs`, never calls the simulator bootstrap) does this, in order:
+`npm run dev` (and its alias `npm run dev:nilm`, both `scripts/dev-nilm.mjs`) does this, in order:
 
 1. Sets `APEIRON_DB` to the absolute path of `.data/nilm.sqlite` for every child, so the backend and the Vite proxy
    use the same database and owner key. The gateway also gets `APEIRON_API` and `NILM_KEY_FILE` as absolute paths,

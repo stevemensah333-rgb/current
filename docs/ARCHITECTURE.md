@@ -3,7 +3,7 @@
 ## Data path
 
 ```
-Independent simulator OR future hardware adapter
+Home monitor (clamp board -> NILM pipeline gateway)
     -> authenticated POST /api/v1/readings
     -> validation and immutable SQLite raw readings
     -> deterministic timestamp-based calculations
@@ -14,9 +14,9 @@ Future recommendations provider
     <- GET /api/v1/insights/context (evidence, constraints, no recommendations)
 ```
 
-The browser no longer generates power or integrates energy. It polls the API every two seconds. Simulation is a separate process sending the exact same schema and authenticated route as hardware. It uses real elapsed time, not five invented minutes per frame. Simulator control requests change only its desired input states; the UI's measured state changes after the next reading arrives. Simulator data always says `simulated`.
+The browser no longer generates power or integrates energy. It polls the API every two seconds. Only gateways registered as hardware can send readings, and a reading's provenance is `measured` or `inferred`; there is no simulator.
 
-The base is intentionally local and single-home. It is not claimed as a production hosted platform or a tested meter implementation. Existing 3D/stage design is retained. Source data, missing-data labels and calculations replace simulated frontend state.
+The base is intentionally local and single-home. It is not claimed as a production hosted platform or a tested meter implementation. Existing 3D/stage design is retained. Source data, missing-data labels and calculations come from the backend.
 
 ## Modules
 
@@ -25,17 +25,14 @@ The base is intentionally local and single-home. It is not claimed as a producti
 - `server/database.mjs`: SQLite schema, credential hashing and restricted local credential files.
 - `server/service.mjs`: scoped registration, ingestion, timestamp ordering, summaries and planner evidence.
 - `server/index.mjs`: native Node HTTP API, authentication and loopback binding.
-- `scripts/bootstrap.mjs`: explicit simulator installation on a fresh DB; never seeds real installations implicitly.
-- `scripts/simulator.mjs`: separate HTTP producer; fault options for duplicate, late, invalid and dropout scenarios.
+- `scripts/dev-nilm.mjs`: starts the backend, the pipeline gateway (live board or a recording) and the UI.
 - `src/telemetry.ts`, `src/store.ts`: typed API boundary and backend-backed state.
 - `src/BaseScreens.tsx`: data setup, recorded usage and deterministic advisory backup preview.
-- `tests/base.test.mjs`: unit, storage, HTTP auth and independent simulator-process integration tests.
-
-Historical demo functions remain in `src/energy.ts` as an archived fixture helper used to seed simulator metadata. The active frontend no longer calls its fake ticks or uses its dispatch policy to invent source readings, cost or runtime.
+- `tests/base.test.mjs`: unit, storage and HTTP auth tests.
 
 ## Calculation scope
 
-Real watts are either reported or computed from voltage, current and true power factor. Energy-counter differences take priority over integration, using actual timestamps. Calculations disclose gaps, resets, boot changes and covered seconds. Costs shown are energy multiplied by the currently configured grid price: an explicitly labelled grid-rate equivalent, not a historical tariff ledger, generator fuel calculation or mixed-source bill. Battery-only estimates use independently reported charge and explicitly configured capacity, reserve, efficiency and discharge-power limit. They assume steady loads and no solar contribution. Inferred or stale selected loads, unknown battery data and mixed simulated/measured inputs make planning incomplete. Budgets are accepted as intent but returned `not_evaluated`; no unsupported savings/optimization claim is made.
+Real watts are either reported or computed from voltage, current and true power factor. Energy-counter differences take priority over integration, using actual timestamps. Calculations disclose gaps, resets, boot changes and covered seconds. Costs shown are energy multiplied by the currently configured grid price: an explicitly labelled grid-rate equivalent, not a historical tariff ledger, generator fuel calculation or mixed-source bill. Battery-only estimates use independently reported charge and explicitly configured capacity, reserve, efficiency and discharge-power limit. They assume steady loads and no solar contribution. Inferred or stale selected loads, unknown battery data and mixed-provenance inputs make planning incomplete. Budgets are accepted as intent but returned `not_evaluated`; no unsupported savings/optimization claim is made.
 
 ## Future AI boundary
 

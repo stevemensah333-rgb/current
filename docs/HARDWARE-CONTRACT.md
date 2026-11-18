@@ -17,7 +17,7 @@ Hardware can send power-only, energy-only or current-only readings. There must b
 
 ## Register and authenticate
 
-API binds to `127.0.0.1:5183`. `npm run server` starts an empty, non-simulating database; `npm run dev` explicitly provisions a simulator installation only on a new database. The owner token is generated once in `.data/owner.key`, mode 0600. Never commit it. With the server running, a local shell can read it:
+API binds to `127.0.0.1:5183`. `npm run server` starts an empty database; `npm run dev` starts it with the pipeline gateway on `.data/nilm.sqlite`. The owner token is generated once in `.data/owner.key`, mode 0600. Never commit it. With the server running, a local shell can read it:
 
 ```bash
 OWNER_TOKEN="$(cat .data/owner.key)"

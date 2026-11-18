@@ -235,9 +235,7 @@ export function createAssistant(service,{clock=()=>Date.now(),rationing=null,pro
   if(jobs.get(c.job)?.status==='cancelled')fail('That question was cancelled. Ask again.',410)
   const d=service.snapshot().devices.find(x=>x.id===c.device)
   if(!d||!(d.power_w>0))return {done:false,message:`${c.device} is already off.`}
-  if(!d.simulator_control)return {done:false,message:`No switch fitted for ${c.device} yet. The clamp only listens.`}
-  service.setSimulation({states:{[d.id]:false}})
-  return {done:true,message:`Switched off ${c.device} (simulator).`}
+  return {done:false,message:`No switch fitted for ${c.device} yet. The clamp only listens.`}
  }
  return {start,view,cancel,confirm,current}
 }

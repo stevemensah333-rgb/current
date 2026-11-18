@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto'
-import {hash,config,simulation,allDevices,putDevice} from './database.mjs'
+import {hash,config,allDevices,putDevice} from './database.mjs'
 import {ApiError,fail,object,keys,id,text,number,optionalNumber,bool,oneOf,deviceInput,readingInput,alertInput,healthInput,providers} from './validation.mjs'
 import {realPower,energyBetween,backupEstimate,costAtRate,isApparent,ECG_TARIFF,ecgCostForPeriod,ecgAveragePrice} from '../shared/calculations.ts'
 import {CLOUD_MODEL,CLOUD_PROVIDER,LOCAL_MODEL,cloudReady} from './assistant.mjs'
@@ -23,14 +23,12 @@ export function createService(db,{clock=()=>Date.now()}={}){
   if(d.measurement_kind==='inferred'){const parent=getDevice(d.parent_device_id);if(parent.measurement_kind!=='aggregate'||parent.role!=='whole_home')fail('Inference parent must be an aggregate whole-home channel')}
   if(d.role==='whole_home'&&allDevices(db).some(x=>x.role==='whole_home'))fail('Only one whole-home authority may be active',409)
   if(d.role!=='appliance'&&allDevices(db).some(x=>x.role===d.role))fail('Only one active channel per source role is supported in this base',409)
-  d.mode=g.mode;d.can_switch=false;d.simulator_control=g.mode==='simulator'
+  d.mode=g.mode;d.can_switch=false
   putDevice(db,d);return d
  }
  function ingest(raw,gateway){
   const r=readingInput(raw,clock()),d=getDevice(r.device_id)
   if(d.gateway_id!==gateway.id)fail('Gateway is not authorized for this device',403)
-  if(gateway.mode==='simulator'&&r.provenance!=='simulated')fail('Simulator gateways may only send simulated readings')
-  if(gateway.mode==='hardware'&&r.provenance==='simulated')fail('Hardware gateways may not send simulated readings')
   if(d.measurement_kind==='inferred'){
    if(r.provenance!=='inferred')fail('Inferred channels require inferred provenance')
    if(r.inference.parent_device_id!==d.parent_device_id)fail('Inference parent does not match registration')
@@ -73,7 +71,7 @@ export function createService(db,{clock=()=>Date.now()}={}){
   const cfgNow=config(db)
   const tariff=tariffView(cfgNow,totalEnergy)
   if(tariff.average_price_ghs_per_kwh!=null)for(const d of devices)d.cost_at_grid_rate_ghs=d.energy_wh==null?null:d.energy_wh/1000*tariff.average_price_ghs_per_kwh
-  return {schema_version:1,as_of:now(),window_hours:24,devices,settings:cfgNow,simulation:simulation(db),demand_w:demand,demand_basis:demandBasis,unnamed_va:unnamed,alerts:openAlerts(),health:healthList(),demand_scope:main?'whole_home':'monitored_appliances',monitored_power_w:fresh.length?fresh.reduce((s,d)=>s+d.power_w,0):null,unattributed_power_w:main?.power_w!=null&&fresh.length?Math.max(0,main.power_w-fresh.reduce((s,d)=>s+d.power_w,0)):null,energy_wh:totalEnergy,cost_at_grid_rate_ghs:tariff.day_cost_ghs,cost_basis:costBasis,tariff,sources:Object.fromEntries(Object.entries(sourceDevices).map(([role,d])=>[role,d?.power_w??null])),battery_soc_pct:battery?.fresh?battery.latest?.battery_soc_pct??null:null,data_quality:{missing_channels:devices.filter(d=>!d.fresh||d.power_w==null).map(d=>d.id),inferred_channels:devices.filter(d=>d.measurement_kind==='inferred').map(d=>d.id),unknown_energy_intervals:devices.reduce((s,d)=>s+d.unknown_intervals,0)},ai:assistantInfo(cfgNow.assistant.provider)}
+  return {schema_version:1,as_of:now(),window_hours:24,devices,settings:cfgNow,demand_w:demand,demand_basis:demandBasis,unnamed_va:unnamed,alerts:openAlerts(),health:healthList(),demand_scope:main?'whole_home':'monitored_appliances',monitored_power_w:fresh.length?fresh.reduce((s,d)=>s+d.power_w,0):null,unattributed_power_w:main?.power_w!=null&&fresh.length?Math.max(0,main.power_w-fresh.reduce((s,d)=>s+d.power_w,0)):null,energy_wh:totalEnergy,cost_at_grid_rate_ghs:tariff.day_cost_ghs,cost_basis:costBasis,tariff,sources:Object.fromEntries(Object.entries(sourceDevices).map(([role,d])=>[role,d?.power_w??null])),battery_soc_pct:battery?.fresh?battery.latest?.battery_soc_pct??null:null,data_quality:{missing_channels:devices.filter(d=>!d.fresh||d.power_w==null).map(d=>d.id),inferred_channels:devices.filter(d=>d.measurement_kind==='inferred').map(d=>d.id),unknown_energy_intervals:devices.reduce((s,d)=>s+d.unknown_intervals,0)},ai:assistantInfo(cfgNow.assistant.provider)}
  }
  function updateSettings(raw){const v=object(raw);keys(v,['battery','rates','assistant','tariff']);const cfg=config(db)
   if(v.tariff){const t=object(v.tariff);keys(t,['scheme','category']);cfg.tariff={scheme:oneOf(t.scheme??cfg.tariff.scheme,'scheme',['ecg','flat']),category:oneOf(t.category??cfg.tariff.category,'category',['residential','non_residential'])}}
@@ -94,13 +92,6 @@ export function createService(db,{clock=()=>Date.now()}={}){
    :backupEstimate(s.demand_w,s.battery_soc_pct,s.settings.battery)
   const feasible=missing.length||result.status==='insufficient_data'?null:result.status==='no_active_load'?true:result.status==='estimated'?result.runtime_hours>=target:false
   return {as_of:s.as_of,selected_ids:v.selected_ids,target_hours:target,load_w:load,load_basis:new Set(selected.map(d=>d.power_basis)).size===1?selected[0].power_basis:selected.length?'mixed':null,baseline,baseline_basis:s.demand_basis,...result,missing_channels:missing,mixed_provenance:Boolean(mixed),target_feasible:feasible,budget_ghs:budget,budget_status:budget==null?'not_requested':'not_evaluated',budget_reason:budget==null?null:'Source dispatch, charging cost and fuel consumption are not known. No budget guarantee can be made.',execution:'advisory_only',ai_generated:false}
- }
- function setSimulation(raw){const v=object(raw);keys(v,['enabled','paused','scenario','states','offline_ids']);const state=simulation(db)
-  for(const k of ['enabled','paused'])if(v[k]!=null)state[k]=bool(v[k],k)
-  if(v.scenario!=null)state.scenario=oneOf(v.scenario,'scenario',['day','outage','night','generator'])
-  if(v.states){object(v.states);for(const [key,value] of Object.entries(v.states)){const d=getDevice(key);if(!d.simulator_control||d.role!=='appliance')fail('Physical devices cannot be controlled by the simulator',409);state.states[key]=bool(value,key)}}
-  if(v.offline_ids){if(!Array.isArray(v.offline_ids))fail('offline_ids must be an array');state.offline_ids=v.offline_ids.map(x=>{const d=getDevice(id(x));if(!d.simulator_control)fail('Not a simulator channel');return d.id})}
-  db.prepare('UPDATE simulation SET payload=? WHERE id=1').run(JSON.stringify(state));return state
  }
  function patchDevice(deviceId,raw){const d=getDevice(deviceId),v=object(raw);keys(v,['critical','room']);if(v.critical!=null)d.critical=bool(v.critical,'critical');if(v.room!=null)d.room=text(v.room,'room',48);db.prepare('UPDATE devices SET metadata=? WHERE id=?').run(JSON.stringify(d),d.id);return d}
  function retire(deviceId){const d=getDevice(deviceId);if(allDevices(db).some(x=>x.parent_device_id===d.id))fail('Retire dependent inferred channels first',409);db.prepare('UPDATE devices SET active=0 WHERE id=?').run(d.id);return {retired:true,history_retained:true}}
@@ -142,5 +133,5 @@ export function createService(db,{clock=()=>Date.now()}={}){
   }
   return {device_id:d.id,hours_on:onSeconds/3600,energy_wh:covered?wh:null,energy_basis:basis,covered_hours:covered/3600,period_hours:(endMs-startMs)/3600000}
  }
- return {registerGateway,registerDevice,ingest,ingestAlert,ingestHealth,openAlerts,ackAlert,usage,snapshot,updateSettings,previewPlan,setSimulation,patchDevice,retire,getDevice,context:()=>({contract_version:1,generated_at:now(),evidence:snapshot(),constraints:{recommendations_implemented:false,commands_allowed:false,inferred_readings_are_estimates:true},recommendations:[]})}
+ return {registerGateway,registerDevice,ingest,ingestAlert,ingestHealth,openAlerts,ackAlert,usage,snapshot,updateSettings,previewPlan,patchDevice,retire,getDevice,context:()=>({contract_version:1,generated_at:now(),evidence:snapshot(),constraints:{recommendations_implemented:false,commands_allowed:false,inferred_readings_are_estimates:true},recommendations:[]})}
 }

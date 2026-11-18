@@ -32,7 +32,7 @@ test('late readings are stored in timestamp order; insertion cannot double count
 test('a zero-watt reading is available; stale or current-only readings are unknown, not zero',()=>{const f=fixture();try{register(f,'ac');ingest(f,reading(f,'ac',0,{power_w:0}));assert.equal(f.service.snapshot().demand_w,0);f.advance(16000);assert.equal(f.service.snapshot().demand_w,null);ingest(f,reading(f,'ac',0,{power_w:null,current_a:5,message_id:'current-only',sequence:20000}));assert.equal(f.service.snapshot().devices[0].power_w,null);assert.equal(f.service.snapshot().devices[0].latest.current_a,5)}finally{f.close()}})
 test('aggregate is authoritative and inferred/direct appliances are never double counted',()=>{const f=fixture();try{register(f,'mains','whole_home','aggregate');register(f,'fridge');register(f,'estimate','appliance','inferred',{parent_device_id:'mains'});ingest(f,reading(f,'mains',0,{power_w:1000}));ingest(f,reading(f,'fridge',0,{power_w:150}));ingest(f,reading(f,'estimate',0,{power_w:140,provenance:'inferred',inference:{parent_device_id:'mains',model_version:'test-model',confidence:.7}}));const s=f.service.snapshot();assert.equal(s.demand_w,1000);assert.equal(s.monitored_power_w,150);assert.equal(s.unattributed_power_w,850);assert.equal(s.data_quality.inferred_channels.length,1);f.advance(16000);ingest(f,reading(f,'fridge',0,{power_w:150,message_id:'new-fridge',sequence:20000}));assert.equal(f.service.snapshot().demand_w,null)}finally{f.close()}})
 test('energy counters persist across DB reopening and uncertain reboot intervals remain disclosed',()=>{const f=fixture();register(f,'ac');ingest(f,reading(f,'ac',0,{energy_total_wh:100}));ingest(f,reading(f,'ac',5000,{energy_total_wh:105}));ingest(f,reading(f,'ac',10000,{boot_id:'new-boot',energy_total_wh:0}));f.advance(10000);f.db.close();const db=openDatabase(f.path);try{const d=createService(db,{clock:f.now}).snapshot().devices[0];assert.equal(d.energy_wh,5);assert.equal(d.unknown_intervals,1)}finally{db.close();rmSync(f.dir,{recursive:true,force:true})}})
-test('gateway credentials are scoped to registered device ownership and provenance',()=>{const f=fixture();try{register(f,'ac');assert.throws(()=>f.service.ingest(reading(f,'ac'),{id:'another',mode:'hardware'}),/not authorized/);assert.throws(()=>ingest(f,reading(f,'ac',0,{provenance:'simulated'})),/Hardware gateways/);assert.throws(()=>f.service.setSimulation({states:{ac:false}}),/Physical/)}finally{f.close()}})
+test('gateway credentials are scoped to registered device ownership and provenance',()=>{const f=fixture();try{register(f,'ac');assert.throws(()=>f.service.ingest(reading(f,'ac'),{id:'another',mode:'hardware'}),/not authorized/);assert.throws(()=>ingest(f,reading(f,'ac',0,{provenance:'simulated'})),/provenance must be one of: measured, inferred/)}finally{f.close()}})
 test('unknown source and battery readings are not manufactured from load readings',()=>{const f=fixture();try{register(f,'ac');ingest(f,reading(f,'ac'));const s=f.service.snapshot();assert.equal(s.sources.grid,null);assert.equal(s.sources.solar,null);assert.equal(s.battery_soc_pct,null);const p=f.service.previewPlan({selected_ids:['ac'],target_hours:6});assert.equal(p.target_feasible,null);assert.equal(p.status,'insufficient_data')}finally{f.close()}})
 test('backup calculator enforces reserve, power limits and missing data',()=>{
  const cfg={capacity_kwh:5,reserve_pct:20,efficiency:.9,max_discharge_w:2000}
@@ -63,30 +63,13 @@ test('HTTP integration enforces auth, serves stored telemetry, keeps commands di
  }finally{await new Promise(r=>app.server.close(r));app.db.close();rmSync(dir,{recursive:true,force:true})}
 })
 
-test('a plan cannot combine simulated battery state with measured appliance power',()=>{const f=fixture();try{register(f,'ac');ingest(f,reading(f,'ac',0,{power_w:500}));f.db.prepare('INSERT INTO gateways VALUES(?,?,?,?)').run('sim','Sim','hash','simulator');f.service.registerDevice({id:'battery',name:'Battery',gateway_id:'sim',role:'battery'});f.service.ingest(reading(f,'battery',0,{power_w:500,battery_soc_pct:70,provenance:'simulated'}),{id:'sim',mode:'simulator'});f.service.updateSettings({battery:{capacity_kwh:5,reserve_pct:20,efficiency:.9,max_discharge_w:2000}});const p=f.service.previewPlan({selected_ids:['ac'],target_hours:1});assert.equal(p.target_feasible,null);assert.equal(p.mixed_provenance,true);assert.equal(p.status,'insufficient_data')}finally{f.close()}})
-
-test('a real simulator process ingests through HTTP and backend state survives its restart',async()=>{
- const {spawn}=await import('node:child_process'),{readFileSync}=await import('node:fs'),{fileURLToPath}=await import('node:url')
- const dir=mkdtempSync(join(tmpdir(),'apeiron-simulator-')),bootstrapPath=fileURLToPath(new URL('../scripts/bootstrap.mjs',import.meta.url)),simulatorPath=fileURLToPath(new URL('../scripts/simulator.mjs',import.meta.url))
- const run=(script,env={})=>new Promise((resolve,reject)=>{const child=spawn(process.execPath,[script,...(script===simulatorPath?['--once']:[])],{cwd:dir,env:{...process.env,...env},stdio:['ignore','pipe','pipe']});let error='';child.stderr.on('data',d=>error+=d);child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(new Error(error)))})
- let app
- try{
-  await run(bootstrapPath)
-  app=createApp({databasePath:join(dir,'.data/apeiron.sqlite'),ownerToken:readFileSync(join(dir,'.data/owner.key'),'utf8').trim()});await new Promise(r=>app.server.listen(0,'127.0.0.1',r))
-  const endpoint=`http://127.0.0.1:${app.server.address().port}`
-  await run(simulatorPath,{APEIRON_API:endpoint});const first=app.service.snapshot();assert.equal(first.devices.length,13);assert.equal(first.devices.every(d=>d.latest?.provenance==='simulated'),true);assert.equal(first.demand_w>0,true)
-  await run(simulatorPath,{APEIRON_API:endpoint});const next=app.service.snapshot();assert.equal(next.devices.find(d=>d.id==='mains').unknown_intervals,1)
-  assert.equal(app.db.prepare('SELECT count(*) AS n FROM readings').get().n,26)
- }finally{if(app){await new Promise(r=>app.server.close(r));app.db.close()}rmSync(dir,{recursive:true,force:true})}
-})
-
-test('frontend state has no synthetic fallback and never optimistically switches physical devices',async()=>{
+test('frontend state has no synthetic fallback and only shows backend readings',async()=>{
  const {useEnergy}=await import('../src/store.ts'),originalFetch=globalThis.fetch,originalState=useEnergy.getState(),f=fixture();let calls=0
  try{
   register(f,'physical');ingest(f,reading(f,'physical',0,{power_w:125}));const snapshot=f.service.snapshot()
   globalThis.fetch=async()=>{calls++;return {ok:true,json:async()=>snapshot}}
   await useEnergy.getState().refresh();assert.equal(useEnergy.getState().devices[0].reading,125)
-  useEnergy.getState().toggle('physical');assert.equal(calls,1);assert.equal(useEnergy.getState().devices[0].reading,125);assert.match(useEnergy.getState().notice,/monitor-only/)
+  assert.equal(calls,1);assert.equal('simulation' in useEnergy.getState().telemetry,false)
   globalThis.fetch=async()=>{throw new Error('Network disconnected')};await useEnergy.getState().refresh()
   assert.equal(useEnergy.getState().connection,'error');assert.equal(useEnergy.getState().telemetry.demand_w,null);assert.equal(useEnergy.getState().telemetry.devices[0].power_w,null);assert.equal(useEnergy.getState().devices[0].online,false)
  }finally{globalThis.fetch=originalFetch;useEnergy.setState(originalState,true);f.close()}

@@ -1,6 +1,6 @@
 # Apeiron — backend-connected energy base
 
-The existing staged React/Three.js interface now reads from an authenticated local API and persistent SQLite database. A separate simulator sends timestamped readings through the same ingestion contract as future hardware. Calculations are deterministic code. No AI or NILM model is implemented.
+The existing staged React/Three.js interface now reads from an authenticated local API and persistent SQLite database. All readings come from the home monitor: the clamp board, through the NILM pipeline gateway, over the authenticated ingestion API. There is no simulator and the app never makes up readings. Calculations are deterministic code.
 
 ## Start locally
 
@@ -8,16 +8,17 @@ Requires **Node.js 24.12+** (tested with 26.3.1) and npm.
 
 ```bash
 npm ci
+cd pipeline && uv sync && cd ..
 npm run dev
 ```
 
-Open **http://127.0.0.1:5182/**. The command starts:
+Set `NILM_SERIAL=COM6` (in `.env`) for the live board, or `NILM_REPLAY=<file>` to play back a recorded session. `npm run dev` (also `npm run dev:nilm`) starts:
 
-- API on 127.0.0.1:5183
-- Independent simulator with real elapsed-time readings
+- API on 127.0.0.1:5183, on `.data/nilm.sqlite`
+- the pipeline gateway, reading the board (or the recording) and sending readings to the API
 - Vite frontend on 127.0.0.1:5182
 
-Use `APEIRON_UI_PORT=5184 npm run dev` if an existing demo occupies 5182. Stop with Ctrl+C. Existing records remain in `.data/apeiron.sqlite`. The simulator is seeded only if the database has no devices. Its battery and source values are clearly labelled fixtures. It does not fabricate five minutes of energy every two seconds.
+Open **http://127.0.0.1:5182/**. Stop with Ctrl+C. Readings and devices stay in the database between runs.
 
 The local development proxy injects an owner credential server-side. This is **not a production authentication/deployment setup**. Do not expose the Vite proxy to a LAN or the internet. The existing Vercel static deployment is not changed by these files.
 
@@ -25,15 +26,13 @@ The local development proxy injects an owner credential server-side. This is **n
 
 1. Open **Data & setup** to inspect all channels, provenance and freshness.
 2. Select an appliance in the house. Observe its timestamp and measurement basis under monitor details.
-3. Open **Simulator** and pause it. After 15 seconds, the default channels become stale and power displays unavailable, not zero. Resume and readings recover.
-4. Turn a simulator load on/off. Its observed state follows a new API reading, not an optimistic frontend number.
-5. Open **Understand usage** for a current ranking, known energy from the last 24 hours and stored time-series data.
-6. Open **Backup plan**, select essentials and a target duration, then calculate. Unknown/stale battery or selected-appliance readings prevent a reliable estimate. Budget intent is accepted but explicitly not evaluated.
-7. Reload the browser or restart the server. Registered devices and reading history persist.
+3. Unplug the board. After 15 seconds the channels become stale and power displays unavailable, not zero. Plug it back in and readings recover.
+4. Open **Understand usage** for a current ranking, known energy from the last 24 hours and stored time-series data.
+5. Reload the browser or restart the server. Registered devices and reading history persist.
 
-Physical channels are monitor-only. Buttons never switch real appliances. The simulator can change its own synthetic loads through an explicitly labelled action.
+Physical channels are monitor-only. Buttons never switch real appliances.
 
-## Develop without the simulator
+## Backend and UI on their own
 
 ```bash
 npm run server
@@ -41,7 +40,7 @@ npm run server
 npm run dev:ui
 ```
 
-On a new database, this starts with no devices/readings and unknown battery capacity and source values. Register a gateway and channels using Data & setup or the documented API. Existing simulator installations can disable simulator input and retire conflicting channels without deleting their stored history. The simulator script must be running to generate data; the backend and UI never generate telemetry themselves.
+On a new database, this starts with no devices/readings and unknown battery capacity and source values. Register a gateway and channels using Data & setup or the documented API. The backend and UI never generate telemetry themselves; a hardware gateway must send it.
 
 The owner token is generated in `.data/owner.key` (0600). Gateway tokens are returned once at registration, stored hashed, and scoped to their devices. Do not commit, upload or distribute `.data` or its credentials.
 
@@ -60,7 +59,6 @@ The owner token is generated in `.data/owner.key` (0600). Gateway tokens are ret
 | PATCH `/api/v1/devices/:id` | Change essential-load preference |
 | DELETE `/api/v1/devices/:id` | Retire a channel; history is retained |
 | POST `/api/v1/plans/preview` | Advisory target-duration calculation; no commands |
-| PATCH `/api/v1/simulation` | Configure simulator input; cannot control hardware |
 | GET `/api/v1/insights/context` | Evidence contract for future AI; recommendations empty |
 
 See [hardware contract](docs/HARDWARE-CONTRACT.md) for JSON examples, energy units and timestamp/retry semantics. See [architecture](docs/ARCHITECTURE.md) for assumptions and boundaries.
@@ -85,7 +83,7 @@ npm test
 npm run build
 ```
 
-The test suite covers current-only inputs, true-power calculation, integration/counters, resets/reboots, idempotent retries, out-of-order frames, strict validation, gateway scoping, real zero versus unknown/stale, aggregate double-count prevention, persistence, advisory planning, mixed provenance, disabled AI/control and a real independent simulator process talking to the HTTP API. The old demo test file is archived in `docs/archive/` and is not an executable acceptance suite for this base.
+The test suite covers current-only inputs, true-power calculation, integration/counters, resets/reboots, idempotent retries, out-of-order frames, strict validation, gateway scoping, real zero versus unknown/stale, aggregate double-count prevention, persistence, advisory planning, mixed provenance, and disabled control. Readings carry `measured` or `inferred` provenance only.
 
 The pinned Vite tooling was updated to remove inherited audit findings; npm audit reported zero known vulnerabilities at implementation time. The Three.js production bundle is still large; performance work remains before a broad production rollout.
 
